@@ -91,7 +91,7 @@ public class CandidateHiringController {
                 " AND " + LIST_ELIGIBILITY, Long.class, candidate);
         // Select the requested page before calculating each application's next action.
         String source = """
-                FROM (SELECT * FROM applications a WHERE a.candidate_user_id = ? AND %s
+                (SELECT * FROM applications a WHERE a.candidate_user_id = ? AND %s
                       ORDER BY submitted_at DESC, id LIMIT ? OFFSET ?) a
                 """.formatted(LIST_ELIGIBILITY).strip();
         List<Progress> items = jdbc.query(SUMMARY.formatted(source) + " ORDER BY a.submitted_at DESC, a.id",
