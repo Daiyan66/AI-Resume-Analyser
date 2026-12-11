@@ -36,6 +36,24 @@ export function RecruiterCandidateReview({ path }: { path: string }) {
   const canAssess = ['SUBMITTED', 'IN_REVIEW'].includes(detail.status)
   const assessment = new URLSearchParams({ tab: 'assessments', application: detail.id, job: detail.job.id })
 
+  const interviews = new URLSearchParams({ tab: 'interviews', application: detail.id, job: detail.job.id })
+  const review = new URLSearchParams({ application: detail.id, reviewJob: detail.job.id, review: 'structured' })
+
+  async function openDirectInterview() {
+    setBusy(true)
+    setError('')
+    try {
+      if (detail?.status === 'SUBMITTED') {
+        await api(path + '/stage', { method: 'POST', body: JSON.stringify({ status: 'IN_REVIEW' }) })
+      }
+      location.assign(workspaceHref('staff-assessment-interview', 'RECRUITER') + '?' + interviews)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open interview scheduling.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function reject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim()
@@ -85,7 +103,7 @@ export function RecruiterCandidateReview({ path }: { path: string }) {
     {preview && <ResumePreview path={path + '/resume-preview'} name={detail.documentName ?? 'Submitted résumé'} />}
     {error && <p className="alert error" role="alert">{error}</p>}
     <form onSubmit={reject}>
-      {rejecting && <label>Private rejection reason
+      {rejecting && <label>Private reason for early decline
         <textarea name="reason" minLength={10} maxLength={4000} required autoFocus />
       </label>}
       <div className="action-row">
@@ -93,14 +111,21 @@ export function RecruiterCandidateReview({ path }: { path: string }) {
           onClick={() => setPreview(!preview)}>{preview ? 'Hide resume' : 'View resume'}</button>
         <button type="button" disabled={!canAssess || rejecting} aria-expanded={scheduling}
           aria-controls="application-assessment-schedule" onClick={() => setScheduling(!scheduling)}>Proceed to assessment</button>
-        {rejecting ? <button type="submit" className="quiet" disabled={busy}>Confirm rejection</button> :
-          <button type="button" className="quiet" disabled={closed || scheduling} onClick={() => setRejecting(true)}>Reject</button>}
+        {rejecting ? <button type="submit" className="quiet" disabled={busy}>Confirm early decline</button> :
+          detail.canEarlyDecline && <button type="button" className="quiet" disabled={scheduling} onClick={() => setRejecting(true)}>Decline before invitation</button>}
         {rejecting && <button type="button" className="quiet" disabled={busy} onClick={() => { setRejecting(false); setError('') }}>Cancel</button>}
       </div>
     </form>
+    {!closed && !scheduling && !rejecting && <div className="action-row">
+      {!detail.job.assessmentRequired && canAssess && <button type="button" disabled={busy} onClick={() => void openDirectInterview()}>
+        Open interview scheduling
+      </button>}
+      <a href={location.pathname + '?' + review}>Structured review and decision</a>
+    </div>}
     {!detail.documentId && <p>No résumé was submitted.</p>}
     {scheduling && <div id="application-assessment-schedule" className="criterion">
-      <StaffAssessments organizationId={detail.job.organizationId} applicationId={detail.id} jobId={detail.job.id} />
+      <StaffAssessments organizationId={detail.job.organizationId} applicationId={detail.id} jobId={detail.job.id}
+        onProgress={() => { void api<ReviewDetail>(path).then(setDetail).catch((cause: Error) => setError(cause.message)) }} />
       <a href={workspaceHref('staff-assessment-interview', 'RECRUITER') + '?' + assessment}>Open assessment workspace</a>
     </div>}
   </section>

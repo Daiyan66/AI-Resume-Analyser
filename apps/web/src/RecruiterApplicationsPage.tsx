@@ -24,7 +24,7 @@ export function RecruiterApplicationsPage({ organization, accountId, hires = fal
   const jobId = directory?.jobId ?? routeId(params.get('job'))
   const selectedJob = directory ? jobId : routeId(params.get('reviewJob')) || jobId
   const base = `/organizations/${organization.organizationId}`
-  if (application && !admin && !hires) {
+  if (application && !admin && !hires && params.get('review') !== 'structured') {
     const reviewPath = `${base}/jobs/${selectedJob}/applications/${reviewId}`
     return <>
       <a className="pv-button" href={workspaceHref('home', organization.role)}>Back to dashboard</a>
@@ -35,6 +35,7 @@ export function RecruiterApplicationsPage({ organization, accountId, hires = fal
   if (application) {
     params.delete('application')
     params.delete('reviewJob')
+    params.delete('review')
     const back = `${path}?${params}`
     return <>
       <a className="pv-button" href={back}>{hires ? 'Back to hired candidates' : 'Back to applications'}</a>

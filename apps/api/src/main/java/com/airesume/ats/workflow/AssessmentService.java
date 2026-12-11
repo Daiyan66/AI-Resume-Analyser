@@ -175,7 +175,7 @@ public class AssessmentService {
 
     @Transactional
     public Assignment review(UUID org, UUID application, UUID id, Review input) {
-        staffContext(org, application, true);
+        requireActive(staffContext(org, application, true));
         Assignment assignment = findAssignment(application, id);
         if (assignment.submittedAt() == null || assignment.outcome() != null) throw conflict("This assessment needs a submission with no recorded outcome.");
         if (input.scores().size() != assignment.rubric().size()) throw bad("Record a score for every criterion.");

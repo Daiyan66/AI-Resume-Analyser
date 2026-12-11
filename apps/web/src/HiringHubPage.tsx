@@ -83,11 +83,11 @@ function StaffHiringPage({ organization, accountId }: { organization: Organizati
         </section>
         {tab === 'interviews' ? <><HiringInterviews applicationId={applicationId} jobId={jobId}
           jobTitle={selection.job.title} stage={selection.status} organization={organization} onProgress={() => setRevision(value => value + 1)} />
-          {organization.role === 'RECRUITER' && ['INTERVIEW', 'OFFER'].includes(selection.status) &&
+          {['IN_REVIEW', 'INTERVIEW', 'OFFER'].includes(selection.status) &&
             <details className="panel">
               <summary>Final review and hiring decision</summary>
               <RecruiterApplicationReview base={`${scope}/jobs/${jobId}/applications`} applicationId={applicationId}
-                organizationId={organization.organizationId} accountId={accountId} role={organization.role} finalReview />
+                organizationId={organization.organizationId} accountId={accountId} role={organization.role} finalReview revision={revision} />
             </details>}
           </> :
           <StaffAssessments applicationId={applicationId} jobId={jobId} organizationId={organization.organizationId}

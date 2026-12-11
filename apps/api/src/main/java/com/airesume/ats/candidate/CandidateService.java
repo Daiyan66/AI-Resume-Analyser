@@ -170,6 +170,7 @@ public class CandidateService {
                 "WHERE id = ? AND candidate_user_id = ? AND status IN ('SUBMITTED', 'IN_REVIEW', 'INTERVIEW', 'OFFER')",
                 id, identities.currentUserId());
         if (changed != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "This application is already closed.");
+        jdbc.update("UPDATE interview_offers SET closed_at = CURRENT_TIMESTAMP WHERE application_id = ? AND closed_at IS NULL", id);
         jdbc.update("UPDATE application_interviews SET cancelled_at = CURRENT_TIMESTAMP " +
                 "WHERE application_id = ? AND cancelled_at IS NULL AND starts_at > CURRENT_TIMESTAMP", id);
         addEvent(id, identities.currentUserId(), "WITHDRAWN", "You withdrew this application");

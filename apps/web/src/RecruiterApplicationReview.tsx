@@ -7,8 +7,8 @@ import { HiringToolsTrial } from './HiringToolsTrial'
 
 type Evidence = { criterionId: string; criterion: string; excerpt: string | null; extractedLine: number | null }
 
-export function RecruiterApplicationReview({ base, applicationId, organizationId, accountId, role, finalReview = false }: {
-  base: string; applicationId: string; organizationId: string; accountId: string; role: StaffRole; finalReview?: boolean
+export function RecruiterApplicationReview({ base, applicationId, organizationId, accountId, role, finalReview = false, revision = 0 }: {
+  base: string; applicationId: string; organizationId: string; accountId: string; role: StaffRole; finalReview?: boolean; revision?: number
 }) {
   const [detail, setDetail] = useState<ReviewDetail>()
   const [preview, setPreview] = useState(false)
@@ -22,7 +22,7 @@ export function RecruiterApplicationReview({ base, applicationId, organizationId
     void api<ReviewDetail>(`${base}/${applicationId}`, { signal: controller.signal }).then(setDetail)
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message) })
     return () => controller.abort()
-  }, [base, applicationId])
+  }, [base, applicationId, revision])
 
   async function refresh(id: string) {
     setDetail(await api<ReviewDetail>(`${base}/${id}`))
@@ -73,13 +73,15 @@ export function RecruiterApplicationReview({ base, applicationId, organizationId
     })
   }
 
+  const rubricComplete = detail.job.criteria.length > 0 &&
+    detail.job.criteria.every(criterion => detail.reviews.some(item => item.criterionId === criterion.id))
   const nextStage = ({ SUBMITTED: 'IN_REVIEW', IN_REVIEW: 'INTERVIEW', INTERVIEW: 'OFFER' } as Record<string, string>)[detail.status]
 
   return <section className="panel" aria-label="Application review">
     {error && <p className="alert error" role="alert">{error}</p>}
     {notice && <p className="alert success" role="status">{notice}</p>}
       <h2>{detail.profileSnapshot.displayName} · {detail.status.replaceAll('_', ' ').toLowerCase()}</h2>
-      {!finalReview && <p><a className="pv-button" href={`${workspaceHref('staff-assessment-interview', role)}?tab=assessments&application=${detail.id}&job=${detail.job.id}`}>
+      {!finalReview && <p><a className="pv-button" href={`${workspaceHref('staff-assessment-interview', role)}?tab=${detail.job.assessmentRequired ? 'assessments' : 'interviews'}&application=${detail.id}&job=${detail.job.id}`}>
         Assessment &amp; Interview
       </a></p>}
       <p>{detail.profileSnapshot.email} · submitted {new Date(detail.submittedAt).toLocaleString()}</p>
@@ -123,15 +125,17 @@ export function RecruiterApplicationReview({ base, applicationId, organizationId
           <button type="submit" className="quiet" disabled={busy}>Record assessment</button>
         </form>}
       </div>)}
-      {nextStage && <button type="button" disabled={busy} onClick={() => advance(nextStage)}>
+      {nextStage && <button type="button" disabled={busy || (nextStage === 'OFFER' && (!rubricComplete || !detail.interviewCompleted))} onClick={() => advance(nextStage)}>
         Move to {nextStage.replaceAll('_', ' ').toLowerCase()}</button>}
+      {nextStage === 'OFFER' && (!rubricComplete || !detail.interviewCompleted) &&
+        <p>Complete the interview and record a review for each criterion before making an offer.</p>}
       {['IN_REVIEW', 'INTERVIEW', 'OFFER'].includes(detail.status) && <form onSubmit={decide}>
         <h4>Final decision</h4>
         <p>Record an assessment for every criterion first. The candidate sees the outcome, while this reason stays private.</p>
         <label>Outcome<select name="outcome"><option value="NOT_SELECTED">Not selected</option>
           {detail.status === 'OFFER' && <option value="HIRED">Hired</option>}</select></label>
         <label>Reason<textarea name="reason" minLength={10} maxLength={4000} required /></label>
-        <button type="submit" disabled={busy}>Record decision</button>
+        <button type="submit" disabled={busy || !rubricComplete}>Record decision</button>
       </form>}
       {detail.decisions.map((decision) => <p key={decision.id} className="preserve-lines">
         <strong>{decision.outcome.replaceAll('_', ' ')} by {decision.actorName}:</strong> {decision.reason}</p>)}
