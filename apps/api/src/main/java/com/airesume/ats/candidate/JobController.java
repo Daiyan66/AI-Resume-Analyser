@@ -89,7 +89,8 @@ public class JobController {
                             @NotBlank @Size(max = 20000) String description,
                             @NotBlank @Size(max = 10000) String requirements,
                             @Size(max = 10) List<@Valid QuestionInput> questions,
-                            @Size(max = 20) List<@Valid CriterionInput> criteria) {
+                            @Size(max = 20) List<@Valid CriterionInput> criteria,
+                            Boolean assessmentRequired) {
         public CreateJob {
             if (questions == null) questions = List.of();
             if (criteria == null) criteria = List.of();

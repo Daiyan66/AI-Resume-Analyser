@@ -62,7 +62,7 @@ class PlatformWorkflowIntegrationTest {
         var otherOrg = org(outsider, "outside");
         var job = id(mvc.perform(payload(post(organization + "/jobs"), admin, Map.of(
                 "title", "Java Engineer", "location", "Remote", "workType", "REMOTE",
-                "description", "Build Spring services", "requirements", "Java",
+                "description", "Build Spring services", "requirements", "Java", "assessmentRequired", false,
                 "criteria", List.of(Map.of("description", "Spring services", "importance", "REQUIRED")))))
                 .andExpect(status().isCreated()).andReturn(), "id");
         var listing = organization + "/jobs/" + job;
@@ -279,7 +279,7 @@ class PlatformWorkflowIntegrationTest {
         String org = org(admin, "assess-interview");
         String job = id(mvc.perform(payload(post(org + "/jobs"), admin, Map.of(
                 "title", "Accessibility Reviewer", "location", "Remote", "workType", "REMOTE",
-                "description", "Review keyboard accessibility", "requirements", "Keyboard testing")))
+                "description", "Review keyboard accessibility", "requirements", "Keyboard testing", "assessmentRequired", false)))
                 .andExpect(status().isCreated()).andReturn(), "id");
         String listing = org + "/jobs/" + job;
         mvc.perform(post(listing + "/publish").session(admin).with(csrf())).andExpect(status().isOk());
@@ -295,6 +295,10 @@ class PlatformWorkflowIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         mvc.perform(get("/api/v1/candidate/hiring-applications").session(first))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        String progressPath = "/api/v1/candidate/hiring-applications";
+        mvc.perform(get(progressPath + "/" + firstApp).session(first))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.nextKind").value("application_review"));
+        mvc.perform(get(progressPath + "/" + firstApp).session(second)).andExpect(status().isNotFound());
         String firstInterview = "/api/v1/candidate/applications/" + firstApp + "/interviews";
         String secondInterview = "/api/v1/candidate/applications/" + secondApp + "/interviews";
         var starts = Instant.now().plusSeconds(7200);
@@ -304,6 +308,11 @@ class PlatformWorkflowIntegrationTest {
             mvc.perform(payload(put(listing + "/applications/" + app + "/interviews/offer"), admin, slots))
                     .andExpect(status().isOk());
         }
+        mvc.perform(get(progressPath).session(first))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].nextKind").value("interview_booking"));
+        mvc.perform(get(progressPath + "/" + firstApp).session(first))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.nextKind").value("interview_booking"));
         mvc.perform(get("/api/v1/candidate/hiring-tasks").session(first))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].kind").value("interview_booking"));
         mvc.perform(get(firstInterview + "/offer").session(second)).andExpect(status().isNotFound());
@@ -428,6 +437,11 @@ class PlatformWorkflowIntegrationTest {
                 .andExpect(status().isOk()).andReturn(), "id");
         mvc.perform(post(queueTemplates + "/" + queueTemplate + "/publish").session(admin).with(csrf()))
                 .andExpect(status().isOk());
+        mvc.perform(get(secondListing).session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.assessmentRequired").value(true));
+        String queueReview = secondListing + "/applications/" + queueApp;
+        mvc.perform(payload(put(queueReview + "/interviews/offer"), admin, slots)).andExpect(status().isConflict());
+        mvc.perform(payload(post(queueReview + "/stage"), admin, Map.of("status", "INTERVIEW"))).andExpect(status().isConflict());
         String queueAssignment = id(mvc.perform(payload(post(org + "/applications/" + queueApp + "/assessments"), admin,
                 Map.of("templateId", queueTemplate, "dueAt", due))).andExpect(status().isOk()).andReturn(), "id");
         mvc.perform(get(org + "/applications").param("hiringStep", "assessments").param("size", "1").session(admin))
@@ -444,6 +458,25 @@ class PlatformWorkflowIntegrationTest {
                 """, UUID.fromString(queueAssignment));
         mvc.perform(payload(post("/api/v1/candidate/applications/" + queueApp + "/assessments/" + queueAssignment + "/submit"),
                 first, Map.of("answer", "Attempted after the deadline."))).andExpect(status().isConflict());
+
+        String queuedStaff = org + "/applications/" + queueApp + "/assessments";
+        String retryRequired = id(mvc.perform(payload(post(queuedStaff), admin,
+                Map.of("templateId", queueTemplate, "dueAt", due))).andExpect(status().isOk()).andReturn(), "id");
+        mvc.perform(payload(post(queueReview + "/reject"), admin, Map.of("reason", "Must use formal review now.")))
+                .andExpect(status().isConflict());
+        String queuedCandidate = "/api/v1/candidate/applications/" + queueApp;
+        mvc.perform(payload(post(queuedCandidate + "/assessments/" + retryRequired + "/submit"),
+                first, Map.of("answer", "Recorded evidence for each criterion."))).andExpect(status().isOk());
+        mvc.perform(payload(post(queuedStaff + "/" + retryRequired + "/review"), admin,
+                Map.of("scores", List.of(4, 4), "feedback", "Criteria demonstrated.", "outcome", "PASSED")))
+                .andExpect(status().isOk());
+        var later = Instant.now().plusSeconds(172800);
+        mvc.perform(payload(put(queueReview + "/interviews/offer"), admin,
+                Map.of("times", List.of(later), "minutes", 30, "timezone", "Asia/Kolkata",
+                       "location", "Online", "message", "Bring your notes."))).andExpect(status().isOk());
+        String interviewPath = queuedCandidate + "/interviews";
+        String slot = firstSlot(interviewPath, first);
+        mvc.perform(post(interviewPath + "/book/" + slot).session(first).with(csrf())).andExpect(status().isOk());
     }
 
     private String workflowApplication(MockHttpSession candidate, MockHttpSession admin, String listing, String job) throws Exception {

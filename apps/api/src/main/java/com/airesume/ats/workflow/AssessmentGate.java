@@ -15,11 +15,18 @@ public class AssessmentGate {
     }
 
     public void requirePassed(UUID application) {
-        boolean blocked = Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM latest_assessment_attempts
-                  WHERE application_id = ? AND outcome IS DISTINCT FROM 'PASSED')
-                """, Boolean.class, application));
-        if (blocked) throw new ResponseStatusException(HttpStatus.CONFLICT,
+        String blocker = jdbc.queryForObject("""
+                SELECT CASE
+                  WHEN EXISTS (SELECT 1 FROM latest_assessment_attempts s
+                    WHERE s.application_id = a.id AND s.outcome IS DISTINCT FROM 'PASSED') THEN 'NOT_PASSED'
+                  WHEN j.assessment_required AND NOT a.legacy_assessment_waiver AND NOT EXISTS
+                    (SELECT 1 FROM latest_assessment_attempts s WHERE s.application_id = a.id) THEN 'NOT_ASSIGNED'
+                END
+                FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.id = ?
+                """, String.class, application);
+        if ("NOT_ASSIGNED".equals(blocker)) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "This job requires an assessment. Assign it and record a passing result before proceeding to interview.");
+        if ("NOT_PASSED".equals(blocker)) throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "Record a passing outcome for each assigned assessment before proceeding to interview.");
     }
 }

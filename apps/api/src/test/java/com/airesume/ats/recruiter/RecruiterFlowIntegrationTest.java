@@ -161,7 +161,7 @@ class RecruiterFlowIntegrationTest {
                 .session(candidate.session()).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content(body(Map.of("jobId", jobId, "answers", Map.of()))))
                 .andExpect(status().isCreated()).andReturn(), "id");
-        for (String stage : List.of("IN_REVIEW", "INTERVIEW", "OFFER")) {
+        for (String stage : List.of("IN_REVIEW", "INTERVIEW")) {
             mvc.perform(post("/api/v1/organizations/{orgId}/jobs/{jobId}/applications/{appId}/stage",
                     organizationId, jobId, secondApplicationId).session(owner.session()).with(csrf())
                     .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("status", stage))))
@@ -171,6 +171,24 @@ class RecruiterFlowIntegrationTest {
                 organizationId, jobId, secondApplicationId).session(owner.session()).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("criterionId", criterionId,
                         "rating", "PARTIAL", "note", "Additional evidence discussed"))))
+                .andExpect(status().isOk());
+        String secondPath = "/api/v1/organizations/" + organizationId + "/jobs/" + jobId + "/applications/" + secondApplicationId;
+        mvc.perform(post(secondPath + "/stage").session(owner.session()).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("status", "OFFER"))))
+                .andExpect(status().isConflict());
+        String interviewId = id(mvc.perform(post(secondPath + "/interviews").session(owner.session()).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body(Map.of(
+                        "startsAt", java.time.Instant.now().plusSeconds(3600).toString(),
+                        "timezone", "Asia/Kolkata", "location", "Online", "message", "Discuss the job."))))
+                .andExpect(status().isCreated()).andReturn(), "id");
+        mvc.perform(post(secondPath + "/interviews/" + interviewId + "/complete").session(owner.session()).with(csrf()))
+                .andExpect(status().isConflict());
+        jdbc.update("UPDATE application_interviews SET starts_at = CURRENT_TIMESTAMP - INTERVAL '1 hour' WHERE id = ?",
+                UUID.fromString(interviewId));
+        mvc.perform(post(secondPath + "/interviews/" + interviewId + "/complete").session(owner.session()).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(secondPath + "/stage").session(owner.session()).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body(Map.of("status", "OFFER"))))
                 .andExpect(status().isOk());
         mvc.perform(post("/api/v1/organizations/{orgId}/jobs/{jobId}/applications/{appId}/decisions",
                 organizationId, jobId, secondApplicationId).session(owner.session()).with(csrf())
@@ -229,7 +247,7 @@ class RecruiterFlowIntegrationTest {
 
     private String jobBody(String title) throws Exception {
         return body(Map.of("title", title, "location", "Remote", "workType", "REMOTE",
-                "description", "Build software", "requirements", "Java experience", "questions", List.of(),
+                "description", "Build software", "requirements", "Java experience", "questions", List.of(), "assessmentRequired", false,
                 "criteria", List.of(Map.of("description", "Java experience", "importance", "REQUIRED",
                         "guidance", "Look at the submitted resume"))));
     }

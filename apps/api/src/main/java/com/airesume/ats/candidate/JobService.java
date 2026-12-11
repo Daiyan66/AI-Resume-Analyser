@@ -35,10 +35,10 @@ public class JobService {
         UUID id = UUID.randomUUID();
         UUID actor = identities.currentUserId();
         jdbc.update("INSERT INTO jobs (id, organization_id, created_by, title, location, work_type, " +
-                        "salary_min, salary_max, currency, description, requirements) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "salary_min, salary_max, currency, description, requirements, assessment_required) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 id, organizationId, actor, request.title().trim(), request.location().trim(), request.workType(),
                 request.salaryMin(), request.salaryMax(), request.currency(), request.description().trim(),
-                request.requirements().trim());
+                request.requirements().trim(), !Boolean.FALSE.equals(request.assessmentRequired()));
         saveQuestionsAndCriteria(id, request);
         audit.record(actor, organizationId, "job.create", "job", id);
         return privateJob(organizationId, id);
@@ -73,10 +73,10 @@ public class JobService {
         organizations.requireMember(organizationId);
         validateSalary(request);
         int changed = jdbc.update("UPDATE jobs SET title = ?, location = ?, work_type = ?, salary_min = ?, salary_max = ?, " +
-                        "currency = ?, description = ?, requirements = ?, updated_at = CURRENT_TIMESTAMP " +
+                        "currency = ?, description = ?, requirements = ?, assessment_required = COALESCE(?, assessment_required), updated_at = CURRENT_TIMESTAMP " +
                         "WHERE id = ? AND organization_id = ? AND status = 'DRAFT'", request.title().trim(),
                 request.location().trim(), request.workType(), request.salaryMin(), request.salaryMax(), request.currency(),
-                request.description().trim(), request.requirements().trim(), jobId, organizationId);
+                request.description().trim(), request.requirements().trim(), request.assessmentRequired(), jobId, organizationId);
         if (changed != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft job can be edited.");
         jdbc.update("DELETE FROM job_questions WHERE job_id = ?", jobId);
         jdbc.update("DELETE FROM job_criteria WHERE job_id = ?", jobId);
@@ -186,7 +186,7 @@ public class JobService {
                 rs.getString("title"), rs.getString("location"), rs.getString("work_type"), min, max,
                 rs.getString("currency"), rs.getString("description"), rs.getString("requirements"),
                 rs.getString("status"), published == null ? null : published.toInstant(), questions, criteria,
-                privateView ? rs.getString("posted_by_name") : null);
+                privateView ? rs.getString("posted_by_name") : null, rs.getBoolean("assessment_required"));
     }
 
     public record Question(UUID id, String prompt, boolean required) {}
@@ -194,6 +194,6 @@ public class JobService {
     public record Job(UUID id, UUID organizationId, String organizationName, String title, String location,
                       String workType, Integer salaryMin, Integer salaryMax, String currency, String description,
                       String requirements, String status, Instant publishedAt, List<Question> questions,
-                      List<Criterion> criteria, String postedByName) {}
+                      List<Criterion> criteria, String postedByName, boolean assessmentRequired) {}
     public record Page(List<Job> items, int page, int size, long total) {}
 }

@@ -10,14 +10,14 @@ export type JobCriterion = { id: string; description: string; importance: 'REQUI
 export type Job = { id: string; organizationId: string; organizationName: string; title: string; location: string;
   workType: 'REMOTE' | 'HYBRID' | 'ONSITE'; salaryMin: number | null; salaryMax: number | null;
   currency: string | null; description: string; requirements: string; status: string;
-  publishedAt: string | null; postedByName: string | null; questions: JobQuestion[]; criteria: JobCriterion[] }
+  publishedAt: string | null; postedByName: string | null; assessmentRequired: boolean; questions: JobQuestion[]; criteria: JobCriterion[] }
 export type Review = { id: string; criterionId: string; reviewerName: string; rating: string; note: string; createdAt: string }
 export type Decision = { id: string; actorName: string; outcome: string; reason: string; createdAt: string }
 export type ReviewDetail = { id: string; job: Job; status: string;
   profileSnapshot: { displayName: string; email: string; profile: CandidateProfile };
   answers: Record<string, { prompt: string; answer: string }>;
   documentId: string | null; documentName: string | null; submittedAt: string;
-  reviews: Review[]; decisions: Decision[];
+  reviews: Review[]; decisions: Decision[]; canEarlyDecline: boolean; interviewCompleted: boolean;
   events: { status: string; message: string; createdAt: string }[] }
 export type CandidateProfile = { headline: string; location: string; phone: string; summary: string;
   skills: string; experience: string; education: string }

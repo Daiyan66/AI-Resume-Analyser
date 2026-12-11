@@ -16,8 +16,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/v1/candidate/hiring-applications")
 public class CandidateHiringController {
-    private static final String HAS_ASSESSMENT =
-            " AND EXISTS (SELECT 1 FROM assessment_assignments s WHERE s.application_id = a.id)";
+    private static final String LIST_ELIGIBILITY = """
+            (a.status IN ('INTERVIEW', 'OFFER')
+             OR EXISTS (SELECT 1 FROM assessment_assignments s WHERE s.application_id = a.id)
+             OR EXISTS (SELECT 1 FROM interview_offers io WHERE io.application_id = a.id AND io.closed_at IS NULL)
+             OR EXISTS (SELECT 1 FROM application_interviews i WHERE i.application_id = a.id))
+            """.strip();
     private static final String SUMMARY = """
             SELECT a.id, a.job_id, a.status, a.submitted_at, j.title, o.name AS organization,
               CASE
@@ -42,7 +46,7 @@ public class CandidateHiringController {
                    ELSE COALESCE(confirmed.starts_at, offer.starts_at) END AS next_at,
               CASE WHEN a.status NOT IN ('HIRED', 'NOT_SELECTED', 'WITHDRAWN') THEN assessment.title END AS assessment_title,
               assessment.available_from AS assessment_opens, assessment.due_at AS assessment_closes
-            FROM applications a
+            FROM %s
             JOIN jobs j ON j.id = a.job_id JOIN organizations o ON o.id = j.organization_id
             LEFT JOIN LATERAL (
                 SELECT t.title, s.available_from, s.due_at,
@@ -84,20 +88,20 @@ public class CandidateHiringController {
                      @RequestParam(defaultValue = "12") @Min(1) @Max(50) int size) {
         UUID candidate = identities.currentUserId();
         long total = jdbc.queryForObject("SELECT count(*) FROM applications a WHERE candidate_user_id = ?" +
-                HAS_ASSESSMENT, Long.class, candidate);
+                " AND " + LIST_ELIGIBILITY, Long.class, candidate);
         // Select the requested page before calculating each application's next action.
         String source = """
-                FROM (SELECT * FROM applications a WHERE candidate_user_id = ? %s
+                FROM (SELECT * FROM applications a WHERE a.candidate_user_id = ? AND %s
                       ORDER BY submitted_at DESC, id LIMIT ? OFFSET ?) a
-                """.formatted(HAS_ASSESSMENT).strip();
-        List<Progress> items = jdbc.query(SUMMARY.replace("FROM applications a", source) + " ORDER BY a.submitted_at DESC, a.id",
+                """.formatted(LIST_ELIGIBILITY).strip();
+        List<Progress> items = jdbc.query(SUMMARY.formatted(source) + " ORDER BY a.submitted_at DESC, a.id",
                 CandidateHiringController::map, candidate, size, (long) page * size, candidate);
         return new Page(items, page, size, total);
     }
 
     @GetMapping("/{application}")
     public Progress details(@PathVariable UUID application) {
-        return jdbc.query(SUMMARY + HAS_ASSESSMENT + " AND a.id = ?", CandidateHiringController::map, identities.currentUserId(), application)
+        return jdbc.query(SUMMARY.formatted("applications a") + " AND a.id = ?", CandidateHiringController::map, identities.currentUserId(), application)
                 .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Application not found."));
     }
 

@@ -280,8 +280,8 @@ function parseAssessmentTime(value: FormDataEntryValue | null, field: string) {
   throw new Error(`Enter a valid ${field} date and time in DD/MM/YYYY HH:MM format (24-hour time).`)
 }
 
-export function StaffAssessments({ applicationId, jobId, organizationId, closed = false, canAssign = true, interviewHref }: {
-  applicationId?: string; jobId: string; organizationId: string; closed?: boolean; canAssign?: boolean; interviewHref?: string
+export function StaffAssessments({ applicationId, jobId, organizationId, closed = false, canAssign = true, interviewHref, onProgress }: {
+  applicationId?: string; jobId: string; organizationId: string; closed?: boolean; canAssign?: boolean; interviewHref?: string; onProgress?: () => void
 }) {
   const organizationPath = `/organizations/${organizationId}`
   const templates = `${organizationPath}/jobs/${jobId}/assessment-templates`
@@ -294,7 +294,7 @@ export function StaffAssessments({ applicationId, jobId, organizationId, closed 
   const published = collection?.data?.filter(template => template.publishedAt) ?? []
   const attempts = currentAssessments(assigned?.data ?? [])
   const canProceed = attempts.length > 0 && attempts.every(item => item.outcome === 'PASSED')
-  function refresh() { setRevision(value => value + 1) }
+  function refresh() { setRevision(value => value + 1); onProgress?.() }
 
   const assignmentForm = !closed && canAssign && <>
     <h3>Assign an assessment</h3>

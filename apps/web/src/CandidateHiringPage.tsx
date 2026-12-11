@@ -78,10 +78,10 @@ export function CandidateHiringPage({ documents }: { documents: Document[] }) {
               onProgress={() => setRevision(value => value + 1)} />
           </details>}
       </> : !listing?.data ? <p role="status">Loading assessments and interviews…</p> : <>
-        <h2>Jobs with assessments</h2>
+        <h2>Assessments and interviews</h2>
         {listing.data.items.length ? <ul className="candidate-card-stack">
           {listing.data.items.map(item => <li key={item.id}><ProgressCard application={item} /></li>)}
-        </ul> : <section className="panel"><p>An application appears here once a recruiter assigns you an assessment.</p>
+        </ul> : <section className="panel"><p>An application appears here once a recruiter assigns an assessment or moves you into an interview.</p>
           <a className="pv-button" href="/dashboard#candidate">Find jobs</a></section>}
         <RecruiterPagination result={listing.data} path={path} filters={new URLSearchParams()} noun="applications" />
       </>}

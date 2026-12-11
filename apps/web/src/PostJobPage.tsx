@@ -63,6 +63,7 @@ function JobForm({ organization, editing }: { organization: Organization; editin
         body: JSON.stringify({ title: fields.get('title'), location: fields.get('location'), workType: fields.get('workType'),
           salaryMin: min ? Number(min) : null, salaryMax: max ? Number(max) : null,
           currency: currency || null, description: fields.get('description'), requirements: fields.get('requirements'),
+          assessmentRequired: fields.get('assessmentRequired') === 'required',
           questions: questions.map((prompt) => ({ prompt, required: editing?.questions.find(question => question.prompt === prompt)?.required ?? true })), criteria }) })
       location.assign(`${workspaceHref('posted-jobs', organization.role)}?status=DRAFT`)
     })
@@ -150,6 +151,13 @@ function JobForm({ organization, editing }: { organization: Organization; editin
           <button type="button" className="quiet" onClick={useSuggestion}>Use as editable description</button></div>}
       </div>
       <label>Screening questions (optional, one per line, up to 10)<textarea name="questions" defaultValue={editing?.questions.map((question) => question.prompt).join('\n')} /></label>
+      <label>Assessment before interview
+        <select name="assessmentRequired" defaultValue={editing?.assessmentRequired === false ? 'optional' : 'required'}>
+          <option value="required">Required (default)</option>
+          <option value="optional">Optional (direct interview allowed)</option>
+        </select>
+      </label>
+      <p>Set this before publishing. If you assign an assessment, the candidate must still pass it before interviewing.</p>
       <h4>Review criteria</h4>
       <p>Use specific requirements to guide human assessment. Add required and preferred criteria before publishing.</p>
       {criteria.map((criterion, index) => <div className="criterion field-grid" key={index}>

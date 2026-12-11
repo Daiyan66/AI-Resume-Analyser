@@ -12,6 +12,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -87,7 +88,7 @@ public class RecruiterService {
 
     @Transactional
     public Detail advance(UUID organizationId, UUID jobId, UUID applicationId, String target) {
-        jobs.privateJob(organizationId, jobId);
+        JobService.Job job = jobs.privateJob(organizationId, jobId);
         String current = lockedStatus(jobId, applicationId);
         boolean allowed = ("SUBMITTED".equals(current) && "IN_REVIEW".equals(target)) ||
                 ("IN_REVIEW".equals(current) && "INTERVIEW".equals(target)) ||
@@ -95,6 +96,12 @@ public class RecruiterService {
         if (!allowed) throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "This application cannot move from " + current + " to " + target + ".");
         if ("INTERVIEW".equals(target) || "OFFER".equals(target)) assessmentGate.requirePassed(applicationId);
+        if ("OFFER".equals(target)) {
+            requireCompletedRubric(job, applicationId);
+            requireCompletedInterview(applicationId);
+            jdbc.update("UPDATE interview_offers SET closed_at = CURRENT_TIMESTAMP WHERE application_id = ? AND closed_at IS NULL",
+                    applicationId);
+        }
         jdbc.update("UPDATE applications SET status = ? WHERE id = ?", target, applicationId);
         UUID actor = identities.currentUserId();
         String label = switch (target) { case "IN_REVIEW" -> "In review"; case "INTERVIEW" -> "Interview";
@@ -114,38 +121,84 @@ public class RecruiterService {
                 List.of("IN_REVIEW", "INTERVIEW", "OFFER").contains(current);
         if (!allowed) throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "Move the application through review before recording this decision.");
+        requireCompletedRubric(job, applicationId);
+        if ("HIRED".equals(outcome)) {
+            assessmentGate.requirePassed(applicationId);
+            requireCompletedInterview(applicationId);
+        }
+        return recordDecision(organizationId, jobId, applicationId, outcome, reason, false);
+    }
+
+    private void requireCompletedRubric(JobService.Job job, UUID applicationId) {
         Integer covered = jdbc.queryForObject("SELECT count(DISTINCT r.criterion_id) FROM application_reviews r " +
                 "JOIN job_criteria c ON c.id = r.criterion_id WHERE r.application_id = ? AND c.job_id = ?",
-                Integer.class, applicationId, jobId);
+                Integer.class, applicationId, job.id());
         if (job.criteria().isEmpty() || covered == null || covered < job.criteria().size()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Record a human review for every job criterion before deciding.");
         }
-        return recordDecision(organizationId, jobId, applicationId, outcome, reason);
+    }
+
+    private boolean hasCompletedInterview(UUID applicationId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM application_interviews
+                  WHERE application_id = ? AND completed_at IS NOT NULL AND cancelled_at IS NULL)
+                """, Boolean.class, applicationId));
+    }
+
+    private void requireCompletedInterview(UUID applicationId) {
+        if (!hasCompletedInterview(applicationId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Mark the interview complete before making an offer or recording a hire.");
+        }
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM application_interviews
+                  WHERE application_id = ? AND cancelled_at IS NULL AND completed_at IS NULL)
+                """, Boolean.class, applicationId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Complete or cancel the outstanding interview before proceeding.");
+        }
+    }
+
+    private boolean canEarlyDecline(UUID applicationId, String status) {
+        return List.of("SUBMITTED", "IN_REVIEW").contains(status)
+                && !Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM assessment_assignments WHERE application_id = ?
+                    UNION ALL SELECT 1 FROM interview_offers WHERE application_id = ?
+                    UNION ALL SELECT 1 FROM application_interviews WHERE application_id = ?
+                )
+                """, Boolean.class, applicationId, applicationId, applicationId));
     }
 
     @Transactional
     public Detail reject(UUID organizationId, UUID jobId, UUID applicationId, String reason) {
         jobs.privateJob(organizationId, jobId);
-        if (!List.of("SUBMITTED", "IN_REVIEW", "INTERVIEW", "OFFER").contains(lockedStatus(jobId, applicationId))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "This application is already closed.");
+        if (!canEarlyDecline(applicationId, lockedStatus(jobId, applicationId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Early decline is only available before an assessment or interview invitation. Use the formal decision.");
         }
-        return recordDecision(organizationId, jobId, applicationId, "NOT_SELECTED", reason);
+        if (reason.trim().length() < 10) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a private reason of at least 10 characters.");
+        }
+        return recordDecision(organizationId, jobId, applicationId, "NOT_SELECTED", reason, true);
     }
 
-    private Detail recordDecision(UUID organizationId, UUID jobId, UUID applicationId, String outcome, String reason) {
+    private Detail recordDecision(UUID organizationId, UUID jobId, UUID applicationId, String outcome, String reason, boolean earlyDecline) {
         UUID actor = identities.currentUserId();
         jdbc.update("INSERT INTO application_decisions (id, application_id, actor_user_id, outcome, reason) " +
                 "VALUES (?, ?, ?, ?, ?)", UUID.randomUUID(), applicationId, actor, outcome, reason.trim());
         jdbc.update("UPDATE applications SET status = ? WHERE id = ?", outcome, applicationId);
+        jdbc.update("UPDATE interview_offers SET closed_at = CURRENT_TIMESTAMP WHERE application_id = ? AND closed_at IS NULL", applicationId);
         jdbc.update("UPDATE application_interviews SET cancelled_at = CURRENT_TIMESTAMP " +
-                "WHERE application_id = ? AND cancelled_at IS NULL AND starts_at > CURRENT_TIMESTAMP", applicationId);
+                "WHERE application_id = ? AND cancelled_at IS NULL AND completed_at IS NULL AND starts_at > CURRENT_TIMESTAMP", applicationId);
         jdbc.update("INSERT INTO application_events (id, application_id, actor_user_id, status, message) " +
                 "VALUES (?, ?, ?, ?, ?)", UUID.randomUUID(), applicationId, actor, outcome,
                 "HIRED".equals(outcome) ? "Hired" : "Not selected");
         delivery.notifyCandidate(organizationId, applicationId, "Your application status changed to " +
                 ("HIRED".equals(outcome) ? "Hired" : "Not selected") + ".");
-        audit.record(actor, organizationId, "application.decision_" + outcome.toLowerCase(), "application", applicationId);
+        audit.record(actor, organizationId, earlyDecline ? "application.early_decline" :
+                "application.decision_" + outcome.toLowerCase(Locale.ROOT), "application", applicationId);
         return detail(organizationId, jobId, applicationId);
     }
 
@@ -177,7 +230,8 @@ public class RecruiterService {
                         row.getTimestamp("created_at").toInstant()), id);
         return new Detail(id, job, rs.getString("status"), parse(rs.getString("profile_snapshot")),
                 parse(rs.getString("answers")), rs.getObject("document_id", UUID.class),
-                rs.getString("document_name"), rs.getTimestamp("submitted_at").toInstant(), reviews, decisions, events);
+                rs.getString("document_name"), rs.getTimestamp("submitted_at").toInstant(), reviews, decisions, events,
+                canEarlyDecline(id, rs.getString("status")), hasCompletedInterview(id));
     }
 
     private Review mapReview(ResultSet rs) throws SQLException {
@@ -199,5 +253,6 @@ public class RecruiterService {
     public record StageEvent(String status, String message, Instant createdAt) {}
     public record Detail(UUID id, JobService.Job job, String status, JsonNode profileSnapshot, JsonNode answers,
                          UUID documentId, String documentName, Instant submittedAt, List<Review> reviews,
-                         List<Decision> decisions, List<StageEvent> events) {}
+                         List<Decision> decisions, List<StageEvent> events, boolean canEarlyDecline,
+                         boolean interviewCompleted) {}
 }
